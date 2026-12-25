@@ -10,6 +10,8 @@ var pick_side := 1
 var spot := Vector3.ZERO
 var wobble := Vector2.ZERO
 var misses := 0
+var injuries := []
+var deaths := []
 var street := 32.0
 var dir := 0
 var swings := 0
@@ -35,6 +37,10 @@ func _ready() -> void:
 		if a == "--long": long = true
 	main.player.attached.connect(func(_p): swings += 1)
 	main.player.missed.connect(func(_s, _e): misses += 1)
+	main.player.hurt.connect(func(d): injuries.append(snappedf(d, 0.01)))
+	main.player.crashed.connect(func(v, w):
+		deaths.append([snappedf(t, 0.1), snappedf(v, 0.1), "wall" if w else "ground"])
+		_again())
 	seed(5)
 
 func drive(p) -> void:
@@ -116,6 +122,14 @@ func _pick(p, f: Vector3, r: Vector3) -> Vector3:
 					pick_side = side
 	return best
 
+## Carry on from the same spot after a crash, so one run measures many.
+func _again() -> void:
+	await get_tree().create_timer(0.3).timeout
+	var p = main.player
+	var w: Vector2 = main.city.to_world(main.city.to_grid(Vector2(p.global_position.x, p.global_position.z)).snapped(Vector2(64, 64)) + Vector2(32, 32) + [Vector2(0, -128), Vector2(-128, 0), Vector2(0, 128), Vector2(128, 0)][dir])
+	p.respawn(Vector3(w.x, 60, w.y))
+	hand = 0
+
 func _shoot() -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("%s/shot_%04d.png" % [shots, int(t * 10)])
@@ -125,6 +139,8 @@ func _finish(p) -> void:
 	var sum := 0.0
 	for s in speeds: sum += s
 	print("misses %d" % misses)
+	print("crashes ", deaths, "  injuries ", injuries)
+	if FileAccess.file_exists(main.run.path): DirAccess.remove_absolute(ProjectSettings.globalize_path(main.run.path))
 	print("swings %d  speed avg %.1f  p10 %.1f  p90 %.1f  max %.1f" % [swings, sum / speeds.size(), speeds[speeds.size() / 10], speeds[speeds.size() * 9 / 10], speeds[-1]])
 	print("lowest %.1f  ground %.1fs  wall %.1fs  hard wall hits %d  peak accel %.0f  fps %d" % [low, ground_t, wall_t, p.wall_hits, peak_dv, Engine.get_frames_per_second()])
 	print("bottoms ", bottoms)

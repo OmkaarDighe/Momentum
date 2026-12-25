@@ -11,6 +11,7 @@ func _process(_dt: float) -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	if player.state == player.DEAD: return
 	var c := get_viewport_rect().size * 0.5
 	var on: bool = not player.target.is_empty()
 	var col := Color("ffd27a") if on else Color(1, 1, 1, 0.45)

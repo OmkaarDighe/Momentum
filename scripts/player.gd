@@ -9,7 +9,10 @@ signal zipped
 signal missed(side: int, end: Vector3)
 signal aim_started
 
-enum { GROUND, AIR, SWING, WALL, ZIP }
+signal hurt(amount: float)
+signal crashed(into: float, wall: bool)
+
+enum { GROUND, AIR, SWING, WALL, ZIP, DEAD }
 
 # --- Feel. These are the numbers worth playing with. ---
 @export_group("Gravity and drag")
@@ -39,6 +42,16 @@ enum { GROUND, AIR, SWING, WALL, ZIP }
 @export var release_boost := 1.5
 @export var perfect_boost := 4.0
 @export var release_lift := 2.5
+@export_group("Crashes")
+## Speeds are straight into the surface, in m/s, so skimming past costs nothing.
+@export var mortal := true
+@export var toughness := 1.0
+@export var wall_safe := 17.0
+@export var wall_fatal := 31.0
+@export var ground_safe := 22.0       # about a 10 m drop
+@export var ground_fatal := 37.0      # about a 35 m drop
+@export var heal_wait := 3.0
+@export var heal_rate := 0.15         # per second
 @export_group("Ground and air")
 @export var run_speed := 9.5
 @export var run_accel := 30.0
@@ -79,6 +92,10 @@ var air_time := 0.0
 var jump_buffer := 0.0
 var coyote := 0.0
 var wall_hits := 0
+var damage := 0.0                     # 1 ends the run
+var _heal_in := 0.0
+var _dead_for := 0.0
+var _grace := 0.0
 var _fall := 0.0
 var accel := Vector3.ZERO             # smoothed, for camera and animation
 
@@ -104,7 +121,10 @@ func _process(d: float) -> void:
 	var real := d / maxf(Engine.time_scale, 0.01)
 	if aim_side != 0: aim_left -= real
 	var want := aim_slow if aim_side != 0 else 1.0
-	Engine.time_scale = move_toward(Engine.time_scale, want, real * (14.0 if aim_side != 0 else 5.0))
+	if state == DEAD:
+		_dead_for += real
+		want = 0.2 if _dead_for < 1.0 else 1.0
+	Engine.time_scale = move_toward(Engine.time_scale, want, real * (14.0 if want < 1.0 else 5.0))
 	# 4.0 has no 3D physics interpolation, so do it by hand for smooth motion.
 	render_pos = _prev_pos.lerp(global_position, Engine.get_physics_interpolation_fraction())
 
@@ -116,6 +136,8 @@ func respawn(p: Vector3) -> void:
 	aim_side = 0
 	aim_lock = 0.0
 	queued = [false, false]
+	damage = 0.0
+	jump_buffer = 0.0
 
 func _read_input() -> void:
 	if bot:
@@ -153,16 +175,21 @@ func _physics_process(dt: float) -> void:
 	_fall = maxf(0.0, -velocity.y)
 	jump_buffer = 0.12 if jump_pressed else jump_buffer - dt
 	wall_lock -= dt
+	_grace -= dt
 	coyote -= dt
 
-	if zip_pressed and state != ZIP: _try_zip()
-	if state != ZIP: _hands(dt)
+	if state != DEAD:
+		_heal_in -= dt
+		if _heal_in <= 0.0: damage = maxf(0.0, damage - heal_rate * dt)
+		if zip_pressed and state != ZIP: _try_zip()
+		if state != ZIP: _hands(dt)
 	match state:
 		GROUND: _ground(dt)
 		AIR: _air(dt)
 		SWING: _swing(dt)
 		WALL: _wall(dt)
 		ZIP: _zip(dt)
+		DEAD: _dead(dt)
 
 	accel = accel.lerp((velocity - v0) / dt, 1.0 - exp(-9.0 * dt))
 	if state != SWING:
@@ -202,6 +229,34 @@ func _air(dt: float) -> void:
 	_steer_air(dt)
 	_avoid_walls(dt)
 	if _move(dt): _land()
+
+## How bad a hit was: 0 is harmless, 1 or more ends the run.
+func impact_damage(into: float, wall: bool) -> float:
+	var safe := (wall_safe if wall else ground_safe) * toughness
+	var fatal := (wall_fatal if wall else ground_fatal) * toughness
+	return maxf(0.0, (into - safe) / (fatal - safe))
+
+## Returns true if this was the end.
+func _impact(into: float, wall: bool) -> bool:
+	if not mortal or _grace > 0.0: return false
+	var d := impact_damage(into, wall)
+	if d <= 0.0: return false
+	damage += d
+	_heal_in = heal_wait
+	if damage < 1.0:
+		hurt.emit(d)
+		return false
+	damage = 1.0
+	state = DEAD
+	aim_side = 0
+	_dead_for = 0.0
+	crashed.emit(into, wall)
+	return true
+
+func _dead(dt: float) -> void:
+	velocity.y -= gravity_fall * dt
+	if _move(dt):
+		velocity = velocity.move_toward(Vector3.ZERO, 30.0 * dt)
 
 func _land() -> void:
 	landed.emit(_fall)
@@ -371,6 +426,7 @@ func _zip(dt: float) -> void:
 	if d < 2.2 or stuck or zip_time > 3.0 or jump_buffer > 0.0:
 		var h := heading()
 		velocity = h * minf(speed * 0.55, 26.0) + Vector3.UP * 11.0
+		_grace = 0.4                  # the hop off a zip goes toward the wall
 		jump_buffer = 0.0
 		state = AIR
 		air_time = 0.0
@@ -478,8 +534,12 @@ func _move(dt: float, extra := Vector3.ZERO) -> bool:
 			var slid := velocity - n * into
 			# Glancing contact keeps its speed, a square hit loses it.
 			var keep := lerpf(slid.length(), speed, clampf(slid.length() / speed, 0.0, 1.0) * 0.8)
-			if state == GROUND: keep = slid.length()
-			if absf(n.y) < 0.4 and state != GROUND and state != WALL:
+			if state == GROUND or state == DEAD: keep = slid.length()
+			# A zip reels you in under control, so arriving never counts as a crash.
+			if state != ZIP and state != DEAD and _impact(-into, n.y < 0.7):
+				velocity = slid * 0.3 + n * 2.5
+				return false
+			if absf(n.y) < 0.4 and state != GROUND and state != WALL and state != DEAD:
 				if -into > 6.0: wall_hits += 1
 				if wall_lock <= 0.0 and state != ZIP and (move_in.y > 0.0 or state == SWING):
 					# Run up or along the wall with what's left.

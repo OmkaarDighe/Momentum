@@ -92,6 +92,12 @@ func _build() -> void:
 	_check(t, "Shorten the line to clear the ground", player, "ground_help")
 	_text(t, "For the hardest swing, set the pull to 0% and turn both helpers off.")
 
+	t = _tab(tabs, "Crashes")
+	_check(t, "Hard crashes end the run", player, "mortal")
+	_slider(t, "Toughness", player, "toughness", 0.5, 2.5, 0.1, "%d%%", 100.0)
+	_slider(t, "Recovery speed after a hit", player, "heal_rate", 0.0, 0.6, 0.05, "%d%% / s", 100.0)
+	_text(t, "Only speed straight into a surface counts, so skimming a wall is safe. A hard hit injures you, and another before you recover can end the run.")
+
 	t = _tab(tabs, "View and sound")
 	_choice(t, "Time of day", clock, "time", clock.NAMES)
 	_slider(t, "Mouse sensitivity", cam, "sensitivity", 0.0004, 0.008, 0.0001, "%.1f", 1000.0)

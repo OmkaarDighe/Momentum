@@ -8,6 +8,7 @@ const Arms := preload("res://scripts/view_arms.gd")
 const AirFx := preload("res://scripts/air_fx.gd")
 const Crosshair := preload("res://scripts/crosshair.gd")
 const Clock := preload("res://scripts/time_of_day.gd")
+const GameOver := preload("res://scripts/game_over.gd")
 const Menu := preload("res://scripts/settings_menu.gd")
 const City := preload("res://scripts/city.gd")
 const Sounds := preload("res://scripts/sounds.gd")
@@ -15,6 +16,7 @@ const START := Vector3(32, 61.6, 1.0)
 
 var player: CharacterBody3D
 var menu: CanvasLayer
+var run: CanvasLayer
 var clock := Clock.new()
 var cam: Camera3D
 var city: Node3D
@@ -81,6 +83,15 @@ func _ready() -> void:
 	if "--bot" in args or "--moves" in args or "--times" in args: menu.path = "user://settings_test_%d.cfg" % OS.get_process_id()
 	menu.changed.connect(_write_help)
 	add_child(menu)
+	run = GameOver.new()
+	run.main = self
+	run.player = player
+	if menu.path != "user://settings.cfg": run.path = "user://best_test_%d.cfg" % OS.get_process_id()
+	add_child(run)
+	player.hurt.connect(func(d): cam.kick(1.5 + d * 3.0))
+	player.crashed.connect(func(_v, _w):
+		cam.kick(5.0)
+		chain = 0)
 	if "--bot" in args:
 		var b = load("res://tests/bot.gd").new()
 		b.main = self
@@ -226,8 +237,16 @@ func _on_release(q: float) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("help"): _help.visible = not _help.visible
 	elif e.is_action_pressed("restart"):
-		player.respawn(START)
-		cam.yaw = 0.0
+		restart()
+
+func restart() -> void:
+	player.respawn(START)
+	cam.yaw = 0.0
+	cam.pitch = -0.12
+	orbs = 0
+	chain = 0
+	_on_orb(0)
+	run.new_run()
 
 func _process(dt: float) -> void:
 	var s := player.velocity.length()
@@ -242,4 +261,5 @@ func _process(dt: float) -> void:
 	_lens.set_shader_parameter("focus", focus.clamp(Vector2(-0.5, -0.5), Vector2(1.5, 1.5)))
 	_lens.set_shader_parameter("blur", 0.0 if cam.comfort else cam.fast)
 	_lens.set_shader_parameter("dim", 0.0 if cam.comfort else clampf((player.accel.length() - 35.0) / 200.0, 0.0, 0.3))
+	_lens.set_shader_parameter("hurt", player.damage)
 	_lens.set_shader_parameter("slow", 1.0 - Engine.time_scale)

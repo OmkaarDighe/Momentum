@@ -53,6 +53,52 @@ func fire(hand: String, at: Vector3) -> bool:
 func wall(side: int, y: float, z: float) -> Vector3:
 	return p._ray(Vector3(32, y, z), Vector3(32 + side * 40, y, z)).position
 
+func _crash_checks() -> void:
+	p.mortal = true
+	main.cam.first_person = true
+	var ends := []
+	var hurts := []
+	p.crashed.connect(func(v, w): ends.append([snappedf(v, 0.1), w]))
+	p.hurt.connect(func(d): hurts.append(snappedf(d, 0.01)))
+	await place(Vector3(32, 8, 20))
+	await seen(p.GROUND, 3.0)
+	check("a small drop is harmless", ends.is_empty() and hurts.is_empty() and p.damage == 0.0)
+	await place(Vector3(32, 19, 20))
+	await seen(p.GROUND, 3.0)
+	check("a big drop injures", ends.is_empty() and hurts.size() == 1, hurts)
+	for i in 1500: await get_tree().physics_frame
+	check("injuries heal", p.damage == 0.0, p.damage)
+	hurts.clear()
+	var left := wall(-1, 40, 16)
+	await place(Vector3(left.x + 3, 40, 16), 0.0, 0.0, Vector3(-9, 0, -42))
+	await wait(0.6)
+	check("skimming a wall at 155 km/h is safe", ends.is_empty() and hurts.is_empty(), p.velocity.length())
+	await place(Vector3(32, 30, 0), PI / 2, 0.3)
+	await tap("zip")
+	await wait(1.2)
+	check("zipping to a wall is safe", ends.is_empty() and hurts.is_empty())
+	await place(Vector3(32, 40, 0), PI / 2, 0.0, Vector3(-42, 0, 0))
+	await wait(0.6)
+	check("flying straight into a wall ends the run", p.state == p.DEAD and ends.size() == 1 and ends[0][1], ends)
+	await snap("8crash")
+	await wait(3.0)
+	await snap("9over")
+	check("shows the result", main.run._box.visible, main.run._title.text)
+	await press(key(KEY_SPACE))
+	await wait(1.5)
+	check("jump starts a new run", p.state == p.GROUND and p.damage == 0.0 and p.global_position.y > 60 and not main.run._box.visible, p.global_position)
+	await place(Vector3(32, 55, 20))
+	await wait(3.0)
+	check("a fall from height ends the run", p.state == p.DEAD and ends.size() == 2 and not ends[-1][1], ends)
+	await press(key(KEY_R))
+	await wait(0.5)
+	check("restart works after a crash", p.state != p.DEAD and is_equal_approx(Engine.time_scale, 1.0))
+	p.mortal = false
+	await place(Vector3(32, 55, 20))
+	await wait(3.0)
+	check("turning crashes off works", p.state == p.GROUND and ends.size() == 2)
+	if FileAccess.file_exists(main.run.path): DirAccess.remove_absolute(ProjectSettings.globalize_path(main.run.path))
+
 func _city_checks() -> void:
 	var c = main.city
 	var worst := 0.0
@@ -77,13 +123,21 @@ func _city_checks() -> void:
 				if not p.get_world_3d().direct_space_state.intersect_point(q, 1).is_empty(): blocked += 1
 	check("no building blocks a road", blocked == 0, blocked)
 
+## A headless run never passes events on to the game, so do both steps by hand.
+func _deliver(e: InputEvent) -> void:
+	if DisplayServer.get_name() != "headless": return
+	get_viewport().push_input(e)
+	if not get_viewport().is_input_handled(): get_viewport().push_unhandled_input(e)
+
 func press(e: InputEvent) -> void:
 	e.pressed = true
 	Input.parse_input_event(e)
+	_deliver(e)
 	await wait(0.05)
 	var up := e.duplicate()
 	up.pressed = false
 	Input.parse_input_event(up)
+	_deliver(up)
 	await wait(0.05)
 
 func key(code: int) -> InputEventKey:
@@ -143,6 +197,7 @@ func _ready() -> void:
 	p = main.player
 	await wait(1.0)
 	_city_checks()
+	p.mortal = false          # movement first, crashes afterwards
 	check("spawn stands on the catwalk", p.state == p.GROUND and p.global_position.y > 60, p.global_position)
 	await place(Vector3(32, 1.2, 20))
 	await wait(0.5)
@@ -255,6 +310,7 @@ func _ready() -> void:
 	await snap("6chase")
 	check("chase view still works", main.cam.global_position.distance_to(p.global_position) > 2.0)
 	await tap("restart")
+	await _crash_checks()
 	if "--menu" in OS.get_cmdline_user_args(): await _menu_checks()
 	print("%d failures" % fails)
 	get_tree().quit(fails)

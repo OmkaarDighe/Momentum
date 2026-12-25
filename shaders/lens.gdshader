@@ -6,6 +6,7 @@ uniform vec2 focus = vec2(0.5);
 uniform float blur = 0.0;
 uniform float dim = 0.0;
 uniform float slow = 0.0;
+uniform float hurt = 0.0;
 
 void fragment() {
 	vec2 d = SCREEN_UV - focus;
@@ -25,5 +26,8 @@ void fragment() {
 	col *= 1.0 - smoothstep(0.3, 0.95, length(c)) * (0.22 + dim);
 	// Aiming: colour drains toward the edges so the crosshair holds your eye.
 	col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))) * vec3(0.92, 0.98, 1.06), slow * smoothstep(0.08, 0.55, length(c)) * 0.75);
+	// Injured: colour drains and the edges close in red until you recover.
+	col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))), hurt * 0.6);
+	col = mix(col, vec3(0.35, 0.03, 0.02), hurt * smoothstep(0.25, 0.8, length(c)) * 0.8);
 	COLOR = vec4(col, 1.0);
 }

@@ -9,6 +9,7 @@ var _thump: AudioStreamPlayer
 var _chime: AudioStreamPlayer
 var _step: AudioStreamPlayer
 var _creak: AudioStreamPlayer
+var _crash: AudioStreamPlayer
 var _focus: AudioStreamPlayer
 var _whiff: AudioStreamPlayer
 var _near := 0.0
@@ -51,6 +52,13 @@ func _ready() -> void:
 	_creak = _wav(7000, func(t): return sin(t * TAU * (150.0 + 60.0 * t) + 3.0 * sin(t * TAU * 37.0)) * 0.35 * exp(-t * 9.0) * minf(t * 60.0, 1.0))
 	_focus = _wav(9000, func(t): return sin(t * TAU * (150.0 - t * 180.0)) * 0.5 * exp(-t * 7.0) * minf(t * 80.0, 1.0))
 	_whiff = _wav(5000, func(t): return randf_range(-0.4, 0.4) * exp(-t * 18.0) * minf(t * 50.0, 1.0))
+	_crash = _wav(12000, func(t): return sin(t * TAU * (70.0 - t * 60.0)) * 0.9 * exp(-t * 8.0) + randf_range(-0.7, 0.7) * exp(-t * 30.0))
+	player.crashed.connect(func(_v, _w):
+		_crash.volume_db = 0.0
+		_hit(_crash, 0.8))
+	player.hurt.connect(func(d):
+		_crash.volume_db = lerpf(-14.0, -4.0, d)
+		_hit(_crash, 1.2))
 	_focus.volume_db = -9.0
 	_whiff.volume_db = -12.0
 	player.aim_started.connect(func(): _hit(_focus, 1.0))

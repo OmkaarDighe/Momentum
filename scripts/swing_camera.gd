@@ -26,6 +26,7 @@ var _dip_v := 0.0
 var _run := 0.0
 var _last_step := 0
 var _eye := Vector3(0, 0.72, 0)
+var _down := 0.0
 var _t := 0.0
 var _noise := FastNoiseLite.new()
 
@@ -96,9 +97,11 @@ func _first(dt: float) -> void:
 	var up: Vector3 = Vector3.UP if comfort else hero.body_up()
 	_eye = _eye.lerp((up * 0.62 + Vector3.UP * 0.14) , 1.0 - exp(-10.0 * dt))
 	_lag = _lag.lerp((-player.accel * 0.0022).limit_length(0.14) * calm, 1.0 - exp(-8.0 * dt))
+	# A crash drops you onto your side.
+	_down = lerpf(_down, 1.0, 1.0 - exp(-5.0 * dt)) if player.state == player.DEAD else 0.0
 	var center: Vector3 = player.render_pos
 	var flat := Basis(Vector3.UP, yaw)
-	var pos := center + _eye + _lag + flat.x * weave - flat.z * 0.1 + Vector3.UP * (bob + _dip * lerpf(0.4, 1.0, calm))
+	var pos := center + _eye + _lag + flat.x * weave - flat.z * 0.1 + Vector3.UP * (bob + _dip * lerpf(0.4, 1.0, calm) - _down * 1.25)
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(center, pos + (pos - center).normalized() * 0.15, 1))
 	if not hit.is_empty(): pos = hit.position + hit.normal * 0.15
 
@@ -110,7 +113,7 @@ func _first(dt: float) -> void:
 	var jx := _noise.get_noise_2d(_t * 13.0, 0.0) * shake
 	var jy := _noise.get_noise_2d(0.0, _t * 13.0) * shake
 	var nod := _dip * 0.35 * calm + bob * 0.12 - clampf(player.tension * 0.00035, 0.0, 0.045) * calm
-	global_transform = Transform3D(look * Basis(Vector3.RIGHT, nod + jx) * Basis(Vector3.UP, jy) * Basis(Vector3.BACK, _roll + weave * 0.25), pos)
+	global_transform = Transform3D(look * Basis(Vector3.RIGHT, nod + jx) * Basis(Vector3.UP, jy) * Basis(Vector3.BACK, _roll + weave * 0.25 + _down * 1.0 * calm), pos)
 	fov = lerpf(fov, base_fov + (fast * 16.0 + _kick * 3.0) * calm, 1.0 - exp(-4.0 * dt))
 
 func _chase(dt: float, v: Vector3, hv: Vector3) -> void:
