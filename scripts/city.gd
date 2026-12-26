@@ -36,8 +36,10 @@ var _facade: ShaderMaterial
 var _road: ShaderMaterial
 var _plain := {}
 var _ground: MeshInstance3D
+var _floor: StaticBody3D
 var _cars: MultiMesh
 var _car_data := []
+var _parked: ArrayMesh
 var _lamp: ArrayMesh
 var _tank: ArrayMesh
 var _heights := FastNoiseLite.new()
@@ -112,7 +114,8 @@ func _ready() -> void:
 	glow.emission_energy_multiplier = 3.0
 	_plain.glow = glow
 
-	var body := StaticBody3D.new()
+	_floor = StaticBody3D.new()
+	var body := _floor
 	var cs := CollisionShape3D.new()
 	cs.shape = WorldBoundaryShape3D.new()
 	body.add_child(cs)
@@ -192,6 +195,16 @@ func _make_cars() -> void:
 		_car_data.append([vertical, (randi() % 8) * CELL + CELL * 0.5 - lane, randf() * 512.0, dir * randf_range(8, 14), Vector2.INF, Vector2.ZERO])
 		_cars.set_instance_color(i, Color(cols[randi() % cols.size()]))
 
+## A parked car, in the same shape as the traffic.
+func car_mesh() -> ArrayMesh:
+	if _parked == null:
+		_parked = _cars.mesh.duplicate()
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color("2f5d62")
+		m.roughness = 0.35
+		_parked.surface_set_material(0, m)
+	return _parked
+
 # --- Every frame --------------------------------------------------------------
 
 func _physics_process(_d: float) -> void:
@@ -237,6 +250,7 @@ func _refresh() -> void:
 	if c == _center: return
 	_center = c
 	_ground.position = Vector3(p.x, 0, p.z)
+	_floor.position = _ground.position      # the physics ground plane is not endless
 	for k in cells.keys():
 		if maxi(absi(k.x - c.x), absi(k.y - c.y)) > RADIUS + 1:
 			cells[k].node.queue_free()
@@ -374,17 +388,35 @@ func _lamps() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = _lamp
 	mm.instance_count = 8
+	# Something for a line to catch: seen by aiming, ignored by everything else.
+	var posts := StaticBody3D.new()
+	posts.collision_layer = 16
+	posts.collision_mask = 0
+	_body.add_child(posts)
 	var i := 0
 	for x in [-1, 1]:
 		for z in [-22.0, -7.5, 7.5, 22.0]:
 			var s := _spot(Vector2(23.8 * x, z))
 			var out := s - _spot(Vector2(20.0 * x, z))
 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, atan2(-out.y, out.x)), Vector3(s.x, 0, s.y)))
+			var turn := Basis(Vector3.UP, atan2(-out.y, out.x))
+			for b in [[Vector3(-1.8, 3.6, 0), Vector3(0.5, 7.2, 0.5)], [Vector3(-0.7, 6.95, 0), Vector3(2.5, 0.5, 0.6)]]:
+				var cs := CollisionShape3D.new()
+				cs.shape = _box_shape(b[1])
+				cs.transform = Transform3D(turn, turn * b[0] + Vector3(s.x, 0, s.y))
+				posts.add_child(cs)
 			i += 1
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_body.add_child(mi)
+
+var _box_shapes := {}
+func _box_shape(size: Vector3) -> BoxShape3D:
+	if not _box_shapes.has(size):
+		_box_shapes[size] = BoxShape3D.new()
+		_box_shapes[size].size = size
+	return _box_shapes[size]
 
 ## Walls and window style. The style rides along in the colour's alpha.
 func _look(k: Vector2i, rng: RandomNumberGenerator) -> Color:

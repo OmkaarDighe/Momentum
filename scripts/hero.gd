@@ -1,61 +1,28 @@
 extends Node3D
-## Wren, a rooftop courier. Built from capsules and posed in code with two-bone IK.
+## Wren, a rooftop courier: decides which way the body faces and where hands and
+## feet go. body.gd puts the model into this pose. The scarf lives here too.
 
 var player: CharacterBody3D
-var suit: StandardMaterial3D
-var cream: StandardMaterial3D
 var scarf_mat: StandardMaterial3D
-var limbs := {}
 var pose := {}
 var _basis := Basis.IDENTITY
 var _flip := 0.0
 var phase := 0.0
 var first_person := true
-var view_arms: Node3D
+var body: Node3D
 var _scarf: MeshInstance3D
 var _pts: Array[Vector3] = []
 var _t := 0.0
-var _legs := []
-
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = 0.75
-	return m
 
 func _ready() -> void:
 	top_level = true
-	suit = _mat(Color("24505a"))
-	cream = _mat(Color("f0e2c4"))
-	scarf_mat = _mat(Color("f28a2e"))
+	scarf_mat = StandardMaterial3D.new()
+	scarf_mat.albedo_color = Color("f28a2e")
+	scarf_mat.roughness = 0.75
 	scarf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var dark := _mat(Color("1b2430"))
-	_part("chest", 0.21, 0.62, suit)
-	_part("hips", 0.17, 0.4, dark)
-	_part("pack", 0.13, 0.42, cream)
-	var head := MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = 0.17
-	s.height = 0.38
-	head.mesh = s
-	head.material_override = dark
-	head.position = Vector3(0, 0.72, -0.02)
-	add_child(head)
-	var visor := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = Vector3(0.27, 0.08, 0.1)
-	visor.mesh = b
-	visor.material_override = scarf_mat
-	visor.position = Vector3(0, 0.75, -0.15)
-	add_child(visor)
 	for k in ["l", "r"]:
-		_part("arm_a" + k, 0.075, 0.42, suit)
-		_part("arm_b" + k, 0.065, 0.42, cream)
-		_part("leg_a" + k, 0.1, 0.58, dark)
-		_part("leg_b" + k, 0.08, 0.6, cream)
 		pose["hand" + k] = Vector3.ZERO
 		pose["foot" + k] = Vector3(0, -0.9, 0)
-	for n in ["leg_al", "leg_bl", "leg_ar", "leg_br"]: _legs.append(limbs[n])
 	_scarf = MeshInstance3D.new()
 	_scarf.mesh = ImmediateMesh.new()
 	_scarf.top_level = true
@@ -63,47 +30,15 @@ func _ready() -> void:
 	for i in 10: _pts.append(player.global_position)
 	player.released.connect(func(q): if q > 0.6: _flip = TAU)
 
-func _part(n: String, r: float, h: float, m: Material) -> void:
-	var mi := MeshInstance3D.new()
-	var c := CapsuleMesh.new()
-	c.radius = r
-	c.height = h
-	c.radial_segments = 16
-	c.rings = 4
-	mi.mesh = c
-	mi.material_override = m
-	add_child(mi)
-	limbs[n] = mi
-
 func body_up() -> Vector3:
 	return _basis.y
 
 func hand_pos(side: int) -> Vector3:
-	if first_person: return view_arms.hand_pos(side)
-	return global_transform * pose["handr" if side > 0 else "handl"]
-
-func _place(n: String, a: Vector3, b: Vector3) -> void:
-	var y := (b - a).normalized()
-	var ref := Vector3.BACK if absf(y.z) < 0.9 else Vector3.RIGHT
-	var x := y.cross(ref).normalized()
-	limbs[n].transform = Transform3D(Basis(x, y, x.cross(y)), (a + b) * 0.5)
-
-func _ik(n: String, k: String, root: Vector3, target: Vector3, l: float, pole: Vector3) -> Vector3:
-	var d := clampf(root.distance_to(target), 0.08, l * 2.0 - 0.002)
-	var dir := (target - root).normalized()
-	var perp := (pole - dir * pole.dot(dir)).normalized()
-	var mid := root + dir * d * 0.5 + perp * sqrt(maxf(0.0, l * l - d * d * 0.25))
-	var end := root + dir * d
-	_place(n + "_a" + k, root, mid)
-	_place(n + "_b" + k, mid, end)
-	return end
+	return body.hand_pos(side)
 
 func _process(dt: float) -> void:
 	_t += dt
-	# In first person you see your own legs; everything else is only a shadow.
-	for n in get_children():
-		if n is GeometryInstance3D and not n in _legs:
-			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if first_person else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_scarf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if first_person else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var v: Vector3 = player.velocity
 	var speed := v.length()
 	var fwd: Vector3 = player.heading()
@@ -130,6 +65,9 @@ func _process(dt: float) -> void:
 			var line: Vector3 = (player.anchor - player.render_pos).normalized()
 			up = (line + Vector3.UP * 0.25).normalized()
 			line_hand = player.line_side
+			# Reaching across, the chest turns after the arm.
+			var over := Vector3(line.x, 0, line.z)
+			fwd = (fwd + (over - fwd * over.dot(fwd)) * 1.2 * player.line_cross).normalized()
 			var a := clampf(player.swing_angle() / 1.1, -1.0, 1.0)
 			# Legs trail on the way down, punch through the bottom, tuck on the way up.
 			var legs := Vector3(0, -0.92, 0.4).lerp(Vector3(0, -0.55, -0.6), smoothstep(-0.5, 0.7, a))
@@ -138,6 +76,15 @@ func _process(dt: float) -> void:
 			var free := Vector3(0.45 * -line_hand, 0.0, 0.45).lerp(Vector3(0.4 * -line_hand, 0.35, -0.4), (a + 1.0) * 0.5)
 			if line_hand > 0: hl = free
 			else: hr = free
+		player.SLING:
+			# Hung between two lines, knees drawn up as the pull builds.
+			fwd = Vector3(player.cam_dir.x, 0, player.cam_dir.z).normalized()
+			up = (Vector3.UP + fwd * 0.7 * player.sling_pull).normalized()
+			fl = Vector3(-0.13, -0.8, 0.1).lerp(Vector3(-0.13, -0.5, -0.45), player.sling_pull)
+			fr = Vector3(0.13, -0.85, 0.0).lerp(Vector3(0.13, -0.55, -0.4), player.sling_pull)
+			var inv := global_transform.affine_inverse()
+			hr = Vector3(0.19, 0.47, 0) + (inv * (player.anchor if player.line_side > 0 else player.anchor2)).normalized() * 0.56
+			hl = Vector3(-0.19, 0.47, 0) + (inv * (player.anchor if player.line_side < 0 else player.anchor2)).normalized() * 0.56
 		player.WALL:
 			phase += speed * dt * 0.95
 			var s := sin(phase)
@@ -192,19 +139,18 @@ func _process(dt: float) -> void:
 	if player.state == player.GROUND or player.state == player.WALL: k = 1.0 - exp(-30.0 * dt)
 	if line_hand != 0:
 		var t: Vector3 = global_transform.affine_inverse() * player.anchor
-		var sh := Vector3(0.25 * line_hand, 0.42, 0)
-		var reach := sh + (t - sh).normalized() * 0.74
+		var sh := Vector3(0.19 * line_hand, 0.47, 0)
+		var reach := sh + (t - sh).normalized() * 0.56
 		if line_hand > 0: hr = reach
 		else: hl = reach
+	for i in 2:
+		if not player.aim[i]: continue
+		var at := Vector3(-0.19 if i == 0 else 0.19, 0.47, 0)
+		at += (global_transform.basis.inverse() * player.cam_dir).normalized() * 0.55
+		if i == 0: hl = at
+		else: hr = at
 	for p in [["handl", hl], ["handr", hr], ["footl", fl], ["footr", fr]]:
 		pose[p[0]] = pose[p[0]].lerp(p[1], k)
-	_place("chest", Vector3(0, 0.05, 0), Vector3(0, 0.45, 0))
-	_place("hips", Vector3(-0.05, -0.08, 0), Vector3(0.05, -0.08, 0))
-	_place("pack", Vector3(0, 0.12, 0.2), Vector3(0, 0.42, 0.2))
-	pose.handl = _ik("arm", "l", Vector3(-0.25, 0.42, 0), pose.handl, 0.38, Vector3(-0.4, -0.5, 0.7))
-	pose.handr = _ik("arm", "r", Vector3(0.25, 0.42, 0), pose.handr, 0.38, Vector3(0.4, -0.5, 0.7))
-	pose.footl = _ik("leg", "l", Vector3(-0.11, -0.12, 0), pose.footl, 0.46, Vector3(-0.1, 0, -1))
-	pose.footr = _ik("leg", "r", Vector3(0.11, -0.12, 0), pose.footr, 0.46, Vector3(0.1, 0, -1))
 	_update_scarf(dt, v)
 
 func _update_scarf(dt: float, v: Vector3) -> void:

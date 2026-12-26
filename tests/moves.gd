@@ -37,7 +37,7 @@ func seen(state: int, secs: float) -> bool:
 		if p.state == state: return true
 	return false
 
-## Press a hand and keep the crosshair on a point until it fires, as a player would.
+## Hold a hand, bring the crosshair onto a point, then let go to fire.
 func fire(hand: String, at: Vector3) -> bool:
 	Input.action_press(hand)
 	var side := -1 if hand == "hand_l" else 1
@@ -45,13 +45,91 @@ func fire(hand: String, at: Vector3) -> bool:
 		var d: Vector3 = (at - main.cam.global_position).normalized()
 		main.cam.yaw = atan2(-d.x, -d.z)
 		main.cam.pitch = asin(d.y)
+		if i == 24: Input.action_release(hand)
 		await get_tree().physics_frame
-		if p.state == p.SWING and p.line_side == side: return true
+		if i > 24 and p.state == p.SWING and p.line_side == side: return true
 	return false
 
 ## The wall beside the opening street: side -1 is left, 1 is right.
 func wall(side: int, y: float, z: float) -> Vector3:
 	return p._ray(Vector3(32, y, z), Vector3(32 + side * 40, y, z)).position
+
+func _look_at(at: Vector3) -> void:
+	var d: Vector3 = (at - main.cam.global_position).normalized()
+	main.cam.yaw = atan2(-d.x, -d.z)
+	main.cam.pitch = asin(d.y)
+
+func _hand_checks(misses: Array) -> void:
+	await place(Vector3(32, 40, 20), 0.0, 0.0, Vector3(0, 0, -20))
+	_look_at(wall(1, 55, 0))
+	await wait(0.03)
+	await tap("hand_r")
+	await wait(0.03)
+	check("a quick tap fires straight away", p.state == p.SWING and p.line_side == 1)
+	main.cam.yaw = 0.0
+	main.cam.pitch = 1.4
+	await wait(0.4)
+	check("the line holds with no button down", p.state == p.SWING)
+	misses.clear()
+	Input.action_press("hand_l")
+	await wait(0.2)
+	check("the other hand aims while you swing", p.state == p.SWING and p.line_side == 1 and p.aim == [true, false] and Engine.time_scale < 0.3)
+	Input.action_release("hand_l")
+	await wait(0.05)
+	check("its miss leaves your line alone", misses == [-1] and p.state == p.SWING and p.line_side == 1, misses)
+	misses.clear()
+	await tap("hand_r")
+	await wait(0.03)
+	check("a tap on a line only lets go", p.state == p.AIR and misses.is_empty() and not p.aim[1])
+	await place(Vector3(32, 40, 20), 0.0, 0.0, Vector3(0, 0, -20))
+	await fire("hand_r", wall(1, 60, -6))
+	var old: Vector3 = p.anchor
+	Input.action_press("hand_r")
+	await wait(0.03)
+	var let_go: bool = p.state == p.AIR and p.aim[1]
+	for i in 30:
+		_look_at(wall(-1, 60, -10))
+		await get_tree().physics_frame
+	Input.action_release("hand_r")
+	await wait(0.05)
+	check("holding on a line lets go, then fires again", let_go and p.state == p.SWING and p.anchor.distance_to(old) > 10.0, [let_go, p.anchor])
+	Input.action_press("hand_l")
+	Input.action_press("hand_r")
+	await wait(0.05)
+	check("both hands can aim at once", p.aim == [true, true] and Engine.time_scale > 0.15, Engine.time_scale)
+	# Same wall, same spot, each hand in turn.
+	var drift := []
+	for hand in ["hand_l", "hand_r"]:
+		await place(Vector3(32, 40, 20), 0.0, 0.0, Vector3(0, 0, -22))
+		await fire(hand, wall(-1, 62, -2))
+		main.cam.yaw = 0.0
+		main.cam.pitch = 0.0
+		var from: float = p.global_position.x
+		var most := 0.0
+		for i in 130:
+			await get_tree().physics_frame
+			most = maxf(most, from - p.global_position.x)
+		drift.append(most)
+	check("reaching across pulls you in harder", drift[1] > drift[0] + 3.0, drift)
+	# Looking is enough to steer, with no keys held.
+	await place(Vector3(32, 90, 20), 0.6, 0.0, Vector3(0, 0, -25))
+	await wait(0.8)
+	var v := Vector2(p.velocity.x, p.velocity.z)
+	check("looking steers you in the air", v.x < -9.0 and v.length() > 19.0, p.velocity)
+	await place(Vector3(32, 90, 20), 0.0, 0.0, Vector3(0, 0, -25))
+	var before: float = p.velocity.x
+	Input.action_press("hand_l")
+	await wait(0.02)
+	main.cam.yaw = 1.2
+	await wait(0.8)
+	check("aiming doesn't steer you", absf(p.velocity.x - before) < 0.3 and p.aim[0], [before, p.velocity])
+	Input.action_press("hand_r")
+	await wait(0.05)
+	await press(key(KEY_ESCAPE))
+	var stopped: bool = not p.aiming()
+	await press(key(KEY_ESCAPE))
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	check("pausing cancels aiming", stopped)
 
 func _crash_checks() -> void:
 	p.mortal = true
@@ -123,21 +201,13 @@ func _city_checks() -> void:
 				if not p.get_world_3d().direct_space_state.intersect_point(q, 1).is_empty(): blocked += 1
 	check("no building blocks a road", blocked == 0, blocked)
 
-## A headless run never passes events on to the game, so do both steps by hand.
-func _deliver(e: InputEvent) -> void:
-	if DisplayServer.get_name() != "headless": return
-	get_viewport().push_input(e)
-	if not get_viewport().is_input_handled(): get_viewport().push_unhandled_input(e)
-
 func press(e: InputEvent) -> void:
 	e.pressed = true
 	Input.parse_input_event(e)
-	_deliver(e)
 	await wait(0.05)
 	var up := e.duplicate()
 	up.pressed = false
 	Input.parse_input_event(up)
-	_deliver(up)
 	await wait(0.05)
 
 func key(code: int) -> InputEventKey:
@@ -159,7 +229,7 @@ func _menu_checks() -> void:
 	var bad := []
 	for r in m._rows:
 		var was = r.obj.get(r.key)
-		if r.control is HSlider: r.control.value = r.control.max_value
+		if r.control is HSlider: r.control.value = r.control.min_value if r.control.value == r.control.max_value else r.control.max_value
 		elif r.control is OptionButton: r.control.item_selected.emit(0)
 		else: r.control.button_pressed = not r.control.button_pressed
 		if r.obj.get(r.key) == was: bad.append(r.key)
@@ -183,8 +253,21 @@ func _menu_checks() -> void:
 	check("settings survive a restart", p.max_line == 250.0 and m.key_name("zip") == "F" and m.key_name("hand_l") == "Space", [p.max_line, m.key_name("zip")])
 	m.reset()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(m.path))
-	await place(Vector3(32, 30, 20))
-	check("reaches a wall 110 m away", await fire("hand_r", Vector3(43.9, 60, -84)) and p.line_len > 95.0, p.line_len)
+	# Find somewhere along the street with a clear view of a wall that far off.
+	var spot := Vector3.ZERO
+	var far := Vector3.ZERO
+	for z in range(20, -40, -6):
+		for y in [30.0, 40.0]:
+			for i in range(-25, 26):
+				for e in [8.0, 11.0, 14.0, 17.0, 20.0]:
+					var eye := Vector3(32, y + 0.7, z)
+					var d := Vector3.FORWARD.rotated(Vector3.RIGHT, deg_to_rad(e)).rotated(Vector3.UP, deg_to_rad(i))
+					var h: Dictionary = p._ray(eye, eye + d * 122.0)
+					if far == Vector3.ZERO and not h.is_empty() and absf(h.normal.y) < 0.3 and h.position.distance_to(eye) > 105.0:
+						spot = Vector3(32, y, z)
+						far = h.position
+	await place(spot)
+	check("reaches a wall over 100 m away", far != Vector3.ZERO and await fire("hand_r", far) and p.line_len > 95.0, [p.line_len, p.anchor, p.max_line])
 	main.cam.yaw = 0.0
 	var low := INF
 	for i in 360:
@@ -253,17 +336,14 @@ func _ready() -> void:
 	Input.action_press("hand_l")
 	await wait(0.07)
 	var slowed := Engine.time_scale
-	await wait(0.6)      # waits count real time, and aiming lasts half a second of it
 	check("time slows while aiming", slowed < 0.3, slowed)
-	check("aiming at sky misses", misses == [-1] and p.state == p.AIR, misses)
-	await wait(0.4)
-	check("time recovers", is_equal_approx(Engine.time_scale, 1.0) and p.aim_side == 0, Engine.time_scale)
-	await place(Vector3(32, 50, 20), 1.0, 0.5)
-	Input.action_press("hand_r")
-	await wait(0.03)
-	Input.action_release("hand_r")
-	await wait(0.2)
-	check("letting go early cancels", p.state == p.AIR and p.aim_side == 0 and misses.size() == 1)
+	await wait(1.0)
+	check("slow motion runs out, and it never fires by itself", misses.is_empty() and is_equal_approx(Engine.time_scale, 1.0) and p.aim[0], Engine.time_scale)
+	Input.action_release("hand_l")
+	await wait(0.05)
+	check("letting go at the sky misses", misses == [-1] and p.state == p.AIR, misses)
+	check("a miss only holds up that hand", p.aim_lock[0] > 0.0 and p.aim_lock[1] <= 0.0, p.aim_lock)
+	await _hand_checks(misses)
 	await place(Vector3(32, 40, 20), 0.3, 0.5)
 	Input.action_press("hand_l")
 	await wait(0.25)
@@ -272,7 +352,6 @@ func _ready() -> void:
 	await place(Vector3(32, 40, 20), 0.0, 0.0, Vector3(0, 0, -20))
 	var one := await fire("hand_l", wall(-1, 62, -8))
 	var two := await fire("hand_r", wall(1, 62, -14))
-	Input.action_release("hand_l")
 	await wait(0.1)
 	check("swaps hands mid-swing", one and two and p.state == p.SWING and p.line_side == 1)
 	# Zip at the wall of block 0 (face at x = 20).

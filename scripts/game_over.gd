@@ -62,8 +62,8 @@ func _on_crash(into: float, wall: bool) -> void:
 		var f := ConfigFile.new()
 		f.set_value("best", "distance", best)
 		f.save(path)
-	_stats.text = "Distance  %d m%s\nLanterns  %d\nTop speed  %d km/h\nBest chain  %d clean releases\nTime  %d:%02d" % [
-		distance, "   New best!" if record else "   (best %d m)" % best, main.orbs, top_speed * 3.6, best_chain, int(time) / 60, int(time) % 60]
+	_stats.text = "Distance  %d m%s\nLanterns  %d\nDeliveries  %d, earned %d\nTop speed  %d km/h\nBest chain  %d clean releases\nTime  %d:%02d" % [
+		distance, "   New best!" if record else "   (best %d m)" % best, main.orbs, main.courier.delivered, main.courier.earned, top_speed * 3.6, best_chain, int(time) / 60, int(time) % 60]
 	_hint.text = "%s or %s: try again" % [main.menu.key_name("jump"), main.menu.key_name("restart")]
 
 func _process(dt: float) -> void:

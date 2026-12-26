@@ -12,6 +12,9 @@ var _creak: AudioStreamPlayer
 var _crash: AudioStreamPlayer
 var _focus: AudioStreamPlayer
 var _whiff: AudioStreamPlayer
+var _glass: AudioStreamPlayer
+var _wood: AudioStreamPlayer
+var _clank: AudioStreamPlayer
 var _near := 0.0
 var _loaded := false
 
@@ -59,6 +62,9 @@ func _ready() -> void:
 	player.hurt.connect(func(d):
 		_crash.volume_db = lerpf(-14.0, -4.0, d)
 		_hit(_crash, 1.2))
+	_glass = _wav(9000, func(t): return (sin(t * TAU * 3100.0) + sin(t * TAU * 4370.0) + randf_range(-1.4, 1.4)) * 0.3 * exp(-t * 16.0))
+	_wood = _wav(5000, func(t): return sin(t * TAU * 210.0) * 0.6 * exp(-t * 45.0) + randf_range(-0.4, 0.4) * exp(-t * 55.0))
+	_clank = _wav(9000, func(t): return (sin(t * TAU * 523.0) + 0.7 * sin(t * TAU * 1391.0) + 0.4 * sin(t * TAU * 2217.0)) * 0.3 * exp(-t * 14.0))
 	_focus.volume_db = -9.0
 	_whiff.volume_db = -12.0
 	player.aim_started.connect(func(): _hit(_focus, 1.0))
@@ -81,6 +87,22 @@ func _hit(p: AudioStreamPlayer, pitch: float) -> void:
 func step() -> void:
 	_hit(_step, randf_range(0.85, 1.15))
 
+func grab() -> void: _hit(_step, 0.7)
+
+func throw() -> void: _hit(_whiff, randf_range(1.0, 1.2))
+
+func _far(at: Vector3) -> float: return -minf(at.distance_to(player.global_position) * 0.6, 40.0)
+
+func knock(it: RigidBody3D, speed: float) -> void:
+	var p := _clank if it.kind in ["bin", "bench", "scooter", "car", "bottle"] else _wood
+	p.volume_db = lerpf(-24.0, -6.0, clampf(speed / 18.0, 0.0, 1.0)) + _far(it.global_position)
+	_hit(p, randf_range(0.85, 1.15) / (1.0 + it.mass * 0.004))
+
+func smash(it: RigidBody3D) -> void:
+	var p := _glass if it.kind == "bottle" else _wood
+	p.volume_db = -5.0 + _far(it.global_position)
+	_hit(p, randf_range(0.8, 1.1) if it.kind == "bottle" else 0.6)
+
 func chime(count: int) -> void:
 	_hit(_chime, pow(2.0, [0, 2, 4, 7, 9][count % 5] / 12.0))
 
@@ -94,8 +116,8 @@ func _process(dt: float) -> void:
 		if not h.is_empty(): close = maxf(close, 1.0 - h.position.distance_to(player.global_position) / 9.0)
 	_near = lerpf(_near, close, 1.0 - exp(-10.0 * dt))
 	# The line groans once as it takes your weight.
-	var now: bool = player.state == player.SWING and player.tension > 45.0
+	var now: bool = player.state == player.SWING and player.tension > 45.0 or player.state == player.SLING and player.sling_pull > 0.3
 	if now and not _loaded: _hit(_creak, randf_range(0.85, 1.15))
-	_loaded = now or (_loaded and player.state == player.SWING)
+	_loaded = now or (_loaded and player.state in [player.SWING, player.SLING])
 	_wind.volume_db = lerpf(_wind.volume_db, linear_to_db(0.002 + k * k * (0.55 + _near * 0.6)), 1.0 - exp(-6.0 * dt))
 	_wind.pitch_scale = lerpf(0.6, 1.5, k) * lerpf(0.45, 1.0, Engine.time_scale)

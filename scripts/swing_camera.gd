@@ -3,6 +3,8 @@ extends Camera3D
 ## leans with the line, bobs with each step and dips on landing.
 ## V switches to the chase view. B is comfort mode (steady horizon, no shake).
 
+const Body := preload("res://scripts/body.gd")
+
 signal step
 
 var player: CharacterBody3D
@@ -71,7 +73,7 @@ func _process(dt: float) -> void:
 	player.cam_pos = global_position
 
 func _follow(dt: float, hv: Vector3, wait: float, rate: float) -> void:
-	if player.aim_side == 0 and _idle > wait and hv.length() > 12.0 and player.state != player.WALL:
+	if not player.aiming() and _idle > wait and hv.length() > 12.0 and player.state != player.WALL:
 		var w := clampf((_idle - wait) * 1.5, 0.0, 1.0)
 		yaw = lerp_angle(yaw, atan2(-hv.x, -hv.z), 1.0 - exp(-rate * w * dt))
 
@@ -102,12 +104,16 @@ func _first(dt: float) -> void:
 	var center: Vector3 = player.render_pos
 	var flat := Basis(Vector3.UP, yaw)
 	var pos := center + _eye + _lag + flat.x * weave - flat.z * 0.1 + Vector3.UP * (bob + _dip * lerpf(0.4, 1.0, calm) - _down * 1.25)
+	# Eyes sit forward of the neck, so looking down carries them down and out.
+	pos += flat * (Basis(Vector3.RIGHT, pitch * 0.45) * Body.EYE - Body.EYE)
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(center, pos + (pos - center).normalized() * 0.15, 1))
 	if not hit.is_empty(): pos = hit.position + hit.normal * 0.15
 
 	# Lean toward the line, into corners and away from walls.
-	var lean: float = up.dot(look.x) * 0.3 - player.accel.dot(look.x) * 0.0016
-	_roll = lerpf(_roll, clampf(-lean, -0.3, 0.3) * calm, 1.0 - exp(-5.0 * dt))
+	# A line across the body rolls you further.
+	var cross: float = player.line_cross if player.state == player.SWING else 0.0
+	var lean: float = up.dot(look.x) * (0.3 + 0.25 * cross) - player.accel.dot(look.x) * 0.0016
+	_roll = lerpf(_roll, clampf(-lean, -0.42, 0.42) * calm, 1.0 - exp(-5.0 * dt))
 	# Wind buffeting. Smooth noise, not a sine, so it never feels mechanical.
 	var shake := (fast * fast * 0.006 + _kick * 0.012) * calm
 	var jx := _noise.get_noise_2d(_t * 13.0, 0.0) * shake

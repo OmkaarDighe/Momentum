@@ -11,6 +11,7 @@ const ACTIONS := [
 var player: Node
 var cam: Node
 var clock: Node
+var courier: Node
 var path := "user://settings.cfg"
 var volume := 1.0:
 	set(v):
@@ -84,10 +85,13 @@ func _build() -> void:
 	t = _tab(tabs, "Swing")
 	_slider(t, "Gravity on the line", player, "gravity_swing", 10, 50, 1, "%d")
 	_slider(t, "Speed gained by holding forward", player, "pump", 0, 20, 0.5, "%.1f")
-	_slider(t, "Steering", player, "swing_steer", 0.2, 4.0, 0.1, "%.1f")
+	_slider(t, "Steering on the line", player, "swing_steer", 0.2, 4.0, 0.1, "%.1f")
+	_slider(t, "Steering in the air", player, "air_steer", 0.2, 4.0, 0.1, "%.1f")
+	_slider(t, "Steer by looking", player, "look_steer", 0.0, 1.0, 0.05, "%d%%", 100.0)
 	_slider(t, "Line stiffness", player, "catch_rate", 4, 30, 1, "%d")
 	_slider(t, "Boost for a clean release", player, "perfect_boost", 0, 12, 0.5, "%.1f")
 	_slider(t, "Pull away from walls", player, "centering", 0, 0.9, 0.05, "%d%%", 100.0)
+	_slider(t, "Inward pull when reaching across", player, "cross_pull", 0, 1, 0.05, "%d%%", 100.0)
 	_check(t, "Steer around walls you would clip", player, "wall_help")
 	_check(t, "Shorten the line to clear the ground", player, "ground_help")
 	_text(t, "For the hardest swing, set the pull to 0% and turn both helpers off.")
@@ -99,6 +103,7 @@ func _build() -> void:
 	_text(t, "Only speed straight into a surface counts, so skimming a wall is safe. A hard hit injures you, and another before you recover can end the run.")
 
 	t = _tab(tabs, "View and sound")
+	_check(t, "Courier jobs", courier, "enabled")
 	_choice(t, "Time of day", clock, "time", clock.NAMES)
 	_slider(t, "Mouse sensitivity", cam, "sensitivity", 0.0004, 0.008, 0.0001, "%.1f", 1000.0)
 	_check(t, "Invert up and down", cam, "invert_y")
@@ -302,7 +307,7 @@ func _input(e: InputEvent) -> void:
 	var code := _code(e)
 	if code == "": return
 	get_viewport().set_input_as_handled()
-	# Wheel notches can't be held, and a hand has to be held to swing.
+	# Wheel notches can't be held, and a hand has to be held to aim.
 	if code in ["mouse:4", "mouse:5"] and _listening not in ["jump", "zip", "restart", "view", "comfort", "help"]:
 		_note.text = "The wheel can't be held down. Pick another button, or Esc to cancel."
 		return

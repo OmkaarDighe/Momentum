@@ -1,12 +1,14 @@
 extends Node
 ## Plays the game so the swing can be measured. Run with:
-##   godot --headless --path . --fixed-fps 60 -- --bot [--turns] [--shots=DIR]
+##   godot --headless --path . --fixed-fps 60 -- --bot [--turns] [--cross] [--seed=N] [--shots=DIR]
 var main: Node3D
 var t := 0.0
 var air := 0.0
 var log_t := 0.0
 var hand := 0
 var pick_side := 1
+var last_side := 1
+var dropping := false
 var spot := Vector3.ZERO
 var wobble := Vector2.ZERO
 var misses := 0
@@ -27,6 +29,7 @@ var tops := []
 var shots := ""
 var turns := false
 var long := false
+var cross := false       # reach across the body for every shot
 var next_shot := 2.0
 var turn_at := 14.0
 
@@ -35,13 +38,17 @@ func _ready() -> void:
 		if a.begins_with("--shots="): shots = a.substr(8)
 		if a == "--turns": turns = true
 		if a == "--long": long = true
+		if a == "--cross": cross = true
 	main.player.attached.connect(func(_p): swings += 1)
 	main.player.missed.connect(func(_s, _e): misses += 1)
 	main.player.hurt.connect(func(d): injuries.append(snappedf(d, 0.01)))
 	main.player.crashed.connect(func(v, w):
 		deaths.append([snappedf(t, 0.1), snappedf(v, 0.1), "wall" if w else "ground"])
 		_again())
-	seed(5)
+	var s := 5
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="): s = int(a.substr(7))
+	seed(s)
 
 func drive(p) -> void:
 	var dt := Engine.time_scale / 120.0
@@ -68,17 +75,22 @@ func drive(p) -> void:
 	var was: Array = p.held.duplicate()
 	if p.state == p.SWING:
 		air = 0.0
-		if p.swing_angle() > deg_to_rad(42) or p.line_time > 4.0: hand = 0
+		# A one-tick tap drops the line.
+		hand = p.line_side if p.swing_angle() > deg_to_rad(42) or p.line_time > 4.0 else 0
+		dropping = hand != 0
 	else:
 		air += dt
-		if hand != 0 and p.aim_side == 0 and air > 0.3: hand = 0
-		if hand == 0 and t > 1.2 and air > 0.15 and p.velocity.y < 6.0 and p.aim_lock <= 0.0:
+		if dropping:
+			hand = 0
+			dropping = false
+		elif hand != 0 and (not p.aiming() or p.aim_age[p._index(hand)] > 0.45): hand = 0
+		elif hand == 0 and t > 1.2 and air > 0.15 and p.velocity.y < 6.0 and p.aim_lock.max() <= 0.0:
 			spot = _pick(p, f, r)
 			if spot != Vector3.ZERO:
-				hand = pick_side
+				hand = -pick_side if cross else pick_side
 				wobble = Vector2(randfn(0, 1), randfn(0, 1)) * deg_to_rad(1.5)
 				air = 0.0
-	if p.aim_side != 0:
+	if p.aiming():
 		var d: Vector3 = (spot - main.cam.global_position).normalized()
 		main.cam.yaw = lerp_angle(main.cam.yaw, atan2(-d.x, -d.z) + wobble.x, 0.4)
 		main.cam.pitch = lerpf(main.cam.pitch, asin(d.y) + wobble.y, 0.4)
@@ -115,11 +127,12 @@ func _pick(p, f: Vector3, r: Vector3) -> Vector3:
 				if hit.is_empty(): continue
 				var l: float = hit.position.distance_to(from)
 				var s: float = 2.0 - absf(pitch - lerpf(46.0, 26.0, high)) / 45.0 - absf(l - (lerpf(38.0, 52.0, high) + (45.0 if long else 0.0))) / 40.0 - yaw / 160.0
-				if side != p.line_side: s += 0.3
+				if side != last_side: s += 0.3
 				if s > top:
 					top = s
 					best = hit.position
 					pick_side = side
+	last_side = pick_side
 	return best
 
 ## Carry on from the same spot after a crash, so one run measures many.

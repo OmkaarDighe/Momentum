@@ -4,7 +4,10 @@ const Player := preload("res://scripts/player.gd")
 const Cam := preload("res://scripts/swing_camera.gd")
 const Hero := preload("res://scripts/hero.gd")
 const Tether := preload("res://scripts/tether.gd")
-const Arms := preload("res://scripts/view_arms.gd")
+const Body := preload("res://scripts/body.gd")
+const Props := preload("res://scripts/props.gd")
+const Courier := preload("res://scripts/courier.gd")
+const Marker := preload("res://scripts/marker.gd")
 const AirFx := preload("res://scripts/air_fx.gd")
 const Crosshair := preload("res://scripts/crosshair.gd")
 const Clock := preload("res://scripts/time_of_day.gd")
@@ -20,6 +23,10 @@ var run: CanvasLayer
 var clock := Clock.new()
 var cam: Camera3D
 var city: Node3D
+var props: Node3D
+var courier: Node3D
+var body: Node3D
+var _job: Label
 var sounds: Node
 var orbs := 0
 var chain := 0
@@ -44,21 +51,36 @@ func _ready() -> void:
 	var hero := Hero.new()
 	hero.player = player
 	add_child(hero)
-	# Order matters: body, then the head on it, then the arms, then the line in hand.
+	# Order matters: the pose, the camera on it, loose things, the body reaching
+	# for them, then the lines in its hands.
 	cam = Cam.new()
 	cam.player = player
 	cam.hero = hero
 	add_child(cam)
 	cam.make_current()
-	var arms := Arms.new()
-	arms.player = player
-	arms.cam = cam
-	arms.hero = hero
-	hero.view_arms = arms
-	add_child(arms)
+	props = Props.new()
+	props.player = player
+	props.cam = cam
+	props.city = city
+	add_child(props)
+	player.props = props
+	body = Body.new()
+	body.player = player
+	body.cam = cam
+	body.hero = hero
+	body.props = props
+	hero.body = body
+	add_child(body)
+	props.thrown.connect(func(_i, side, _v): body.thrown(side))
+	courier = Courier.new()
+	courier.player = player
+	courier.props = props
+	courier.city = city
+	add_child(courier)
 	var tether := Tether.new()
 	tether.player = player
 	tether.hero = hero
+	tether.props = props
 	add_child(tether)
 	var fx := AirFx.new()
 	fx.player = player
@@ -68,6 +90,16 @@ func _ready() -> void:
 	sounds.player = player
 	add_child(sounds)
 	cam.step.connect(sounds.step)
+	props.grabbed.connect(func(_i, _s): sounds.grab())
+	props.thrown.connect(func(_i, _s, _v): sounds.throw())
+	props.knocked.connect(func(it, v): sounds.knock(it, v))
+	props.broke.connect(func(it): sounds.smash(it))
+	player.slung.connect(func(): _say("Hold %s to pull back, let go to launch" % menu.key_name("back")))
+	player.launched.connect(func(p): cam.kick(1.0 + p * 3.0))
+	courier.paid.connect(func(n, note):
+		_say("%s   +%d" % [note, n])
+		sounds.chime(courier.delivered))
+	courier.lost.connect(func(why): _say(why))
 	_make_hud()
 	player.attached.connect(func(_p): cam.kick(0.5))
 	player.zipped.connect(func(): cam.kick(0.8))
@@ -75,12 +107,15 @@ func _ready() -> void:
 	player.landed.connect(func(_i): chain = 0)
 	city.orb_taken.connect(_on_orb)
 	var args := OS.get_cmdline_user_args()
+	# Jobs are random; tests ask for one when they want it.
+	if "--bot" in args or "--moves" in args or "--times" in args or "--things" in args: courier.enabled = false
 	menu = Menu.new()
 	menu.player = player
 	menu.cam = cam
 	menu.clock = clock
+	menu.courier = courier
 	# Tests measure the shipped defaults and never touch your own settings.
-	if "--bot" in args or "--moves" in args or "--times" in args: menu.path = "user://settings_test_%d.cfg" % OS.get_process_id()
+	if "--bot" in args or "--moves" in args or "--times" in args or "--things" in args: menu.path = "user://settings_test_%d.cfg" % OS.get_process_id()
 	menu.changed.connect(_write_help)
 	add_child(menu)
 	run = GameOver.new()
@@ -99,6 +134,10 @@ func _ready() -> void:
 		player.bot = b
 	elif "--times" in args:
 		var c = load("res://tests/times.gd").new()
+		c.main = self
+		add_child(c)
+	elif "--things" in args:
+		var c = load("res://tests/things.gd").new()
 		c.main = self
 		add_child(c)
 	elif "--moves" in args:
@@ -201,19 +240,26 @@ func _make_hud() -> void:
 	var cross := Crosshair.new()
 	cross.player = player
 	layer.add_child(cross)
+	cross.props = props
+	var mark := Marker.new()
+	mark.courier = courier
+	mark.cam = cam
+	mark.player = player
+	layer.add_child(mark)
+	_job = _label(layer, 24, Control.PRESET_TOP_LEFT, Vector2(28, 56))
 	_orb_label = _label(layer, 26, Control.PRESET_TOP_LEFT, Vector2(28, 20))
 	_speed_label = _label(layer, 34, Control.PRESET_BOTTOM_LEFT, Vector2(28, -70))
 	_flash = _label(layer, 32, Control.PRESET_CENTER, Vector2(-150, 150))
 	_flash.custom_minimum_size.x = 300
 	_flash.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_flash.modulate.a = 0.0
-	_help = _label(layer, 20, Control.PRESET_TOP_LEFT, Vector2(28, 70))
+	_help = _label(layer, 20, Control.PRESET_TOP_LEFT, Vector2(28, 100))
 	get_tree().create_timer(30.0).timeout.connect(func(): _help.visible = false)
 	_on_orb(0)
 
 func _write_help() -> void:
 	var k := func(a): return menu.key_name(a)
-	_help.text = "%s: left hand    %s: right hand\nPress to slow time and aim. Hold to swing. Let go on the way up.\n" % [k.call("hand_l"), k.call("hand_r")]
+	_help.text = "%s: left hand    %s: right hand\nHold to aim in slow motion, let go to fire. Tap that hand again to drop the line.\nThe mouse steers you in the air. Fire the other hand to swap lines.\nHands also grab things: hold to wind up, let go to throw, tap to drop. Heavy things take both hands.\nFire both hands together at two walls for a slingshot.\n" % [k.call("hand_l"), k.call("hand_r")]
 	_help.text += "%s: gain speed    %s / %s: steer    %s: jump, or leap off the line\n" % [k.call("forward"), k.call("left"), k.call("right"), k.call("jump")]
 	_help.text += "%s: zip to where you aim    %s: dive    %s: restart\n" % [k.call("zip"), k.call("dive"), k.call("restart")]
 	_help.text += "Esc: pause and settings    %s: hide this" % k.call("help")
@@ -224,6 +270,10 @@ func _on_orb(n := 1) -> void:
 	if n > 0:
 		sounds.chime(orbs)
 		if player.velocity.length() < 50.0: player.velocity += player.velocity.normalized() * 1.2
+
+func _say(t: String) -> void:
+	_flash.text = t
+	_flash.modulate.a = 1.6
 
 func _on_release(q: float) -> void:
 	if q > 0.6:
@@ -246,10 +296,14 @@ func restart() -> void:
 	orbs = 0
 	chain = 0
 	_on_orb(0)
+	props.reset()
+	courier.restart()
 	run.new_run()
 
 func _process(dt: float) -> void:
 	var s := player.velocity.length()
+	_job.text = courier.text()
+	_orb_label.text = "Lanterns  %d    Earned  %d" % [orbs, courier.earned]
 	_speed_label.text = "%d km/h" % roundi(s * 3.6)
 	_flash.modulate.a = move_toward(_flash.modulate.a, 0.0, dt * 0.9)
 	_lines.set_shader_parameter("amount", 0.0 if cam.first_person or cam.comfort else clampf((s - 24.0) / 30.0, 0.0, 1.0))
